@@ -1233,6 +1233,7 @@ impl App {
             What::Start if self.st.start_folder.is_some() => None,
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
+            What::Settings(Page::FlashApps) if !crate::views::settings::finding(&self.st) => Some(Field::FlashApp),
             What::Settings(_) => Some(Field::Find),
             _ => None,
         }
@@ -1418,7 +1419,7 @@ impl App {
             VK_ESCAPE if self.st.peek && self.panel() == Some(&What::Clips) => return self.peek(),
             VK_ESCAPE => {
                 match self.st.field {
-                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Find) => {
+                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Find | Field::FlashApp) => {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);
@@ -1428,6 +1429,7 @@ impl App {
                         self.forget_password();
                         self.dirty |= topic::VIEW;
                     }
+                    _ if self.panel() == Some(&What::Settings(Page::FlashApps)) => self.open(What::Settings(Page::Alerts), None, None),
                     _ => self.close(true),
                 }
                 return;

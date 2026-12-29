@@ -902,7 +902,7 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::Search | Field::Filter | Field::Clips | Field::Find => {}
+            Field::Search | Field::Filter | Field::Clips | Field::Find | Field::FlashApp => {}
             Field::FolderName => self.set_field(None),
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();

@@ -31,6 +31,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Quick => (g::SLIDERS, tr("Quick settings")),
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
+        Page::FlashApps => (g::BELL, tr("Flash reminders")),
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
         Page::Ai => (g::BOLT, tr("AI limits")),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
@@ -55,7 +56,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
     let finding = finding(ui.st);
     for x in Page::ALL {
         let r = nav.cut_top(step).inset(0.0, 1.0);
-        let on = x == p && !finding;
+        let on = !finding && (x == p || p == Page::FlashApps && x == Page::Alerts);
         let (gl, name) = page(x);
         if on {
             ui.out.ring = Some((r, 12.0));
@@ -73,6 +74,14 @@ pub fn draw(ui: &mut Ui, p: Page) {
     let mut a = a.inset(26.0, 16.0);
     let mut head = a.cut_top(42.0);
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
+    if p == Page::FlashApps && !finding {
+        ui.icon_button(head.cut_left(36.0), g::BACK, tr("Back"), Act::Open(What::Settings(Page::Alerts)));
+        head.cut_left(6.0);
+        let count = tr("{} selected").replace("{}", &ui.st.cfg.alerts.flash_apps.len().to_string());
+        ui.right(&count, head.cut_right(ui.p.measure(&count, 13.0, 600) + 18.0).inset(8.0, 0.0), 13.0, 600, c.dim);
+        a.cut_top(8.0);
+        ui.field(a.cut_top(38.0), Field::FlashApp, tr("Search apps"), Some(g::SEARCH), 13.0);
+    }
     ui.text(if finding { tr("Find a setting") } else { page(p).1 }, head, 20.0, 600, c.text);
     a.cut_top(8.0);
     // Measure the page by laying it out without painting.
@@ -442,6 +451,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.card",
             "alerts.only_ours",
             "alerts.flashing",
+            "alerts.flash_selected",
             "alerts.screen",
             "alerts.codes",
             "alerts.over_full",
@@ -450,6 +460,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.shots",
             "alerts.downloads",
         ],
+        Page::FlashApps => &[],
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
         Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.number", "ai.count", "ai.detail", "ai.warn"],
         Page::Feeds => &["weather.units", "weather.air"],
@@ -468,6 +479,9 @@ pub fn reset(p: Page) -> (&'static str, Vec<&'static str>) {
 fn rows(l: &mut List, p: Page) {
     page_rows(l, p);
     let (what, keys) = reset(p);
+    if keys.is_empty() {
+        return;
+    }
     let cfg = &l.ui.st.cfg;
     // While something is looked for this is done for every page, and then only what is found is worth the time.
     if l.find.is_some() || cfg.reset(&keys) != *cfg {
@@ -486,6 +500,7 @@ fn page_rows(l: &mut List, p: Page) {
         Page::Quick => quick(l),
         Page::Search => search(l),
         Page::Alerts => alerts(l),
+        Page::FlashApps => flash_apps(l),
         Page::Keys => keys(l),
         Page::Ai => ai(l),
         Page::Feeds => feeds(l),
@@ -1069,6 +1084,68 @@ fn alerts(l: &mut List) {
     if cfg.alerts.in_pill {
         l.toggle(tr("Hide the banners of Windows"), tr("Except for calls, alarms and reminders, which have buttons"), cfg.alerts.only_ours, |c| c.alerts.only_ours ^= true);
         l.toggle(tr("When a window flashes"), tr("Some messengers do nothing else when somebody writes"), cfg.alerts.flashing, |c| c.alerts.flashing ^= true);
+        if cfg.alerts.flashing {
+            l.pick(tr("Flash reminders"), "", picks!(cfg.alerts.flash_selected, alerts.flash_selected; tr("All apps") => false, tr("Selected apps") => true));
+            if cfg.alerts.flash_selected {
+                let count = tr("{} selected").replace("{}", &cfg.alerts.flash_apps.len().to_string());
+                l.button(&count, tr("Regular notifications stay the same"), tr("Choose"), Act::Open(What::Settings(Page::FlashApps)));
+            }
+        }
+    }
+}
+
+/// Use the same ids as the window flash event, including profiles and programs outside Start.
+/// Keep closed or uninstalled apps in the picker until the user removes them.
+fn flash_choices(st: &State) -> Vec<(&str, String, bool)> {
+    let selected = &st.cfg.alerts.flash_apps;
+    let query = st.draft(Field::FlashApp).trim();
+    let mut seen = std::collections::HashSet::new();
+    let mut choices = vec![];
+    let apps = st.apps.iter().map(|a| (&a.id, Some(a)));
+    let other = st.owner.values().chain(selected).map(|id| (id, None));
+    for (id, app) in apps.chain(other) {
+        if id.is_empty() || !seen.insert(id) {
+            continue;
+        }
+        let name = app.map_or_else(|| st.app_name(id), |a| a.name.clone());
+        let target = app.map_or("", |a| a.target.rsplit(['\\', '/']).next().unwrap_or(""));
+        if query.is_empty() || mentions(query, &[&name, id, target]) {
+            choices.push((id.as_str(), name, selected.contains(id)));
+        }
+    }
+    choices.sort_by_cached_key(|(id, name, on)| (!on, name.to_lowercase(), *id));
+    choices
+}
+
+fn flash_apps(l: &mut List) {
+    let choices = flash_choices(l.ui.st);
+    if choices.is_empty() {
+        l.note(tr("Nothing matches"));
+    }
+    let mut section = None;
+    for (id, name, on) in choices {
+        if section != Some(on) {
+            l.section(if on { tr("Selected apps") } else { tr("More apps") });
+            section = Some(on);
+        }
+        let r = l.a.cut_top(52.0).inset(0.0, 3.0);
+        if l.dry {
+            continue;
+        }
+        let ui = &mut l.ui;
+        ui.plate(r, ROW_RADIUS, ui.c.card);
+        let mut label = r.inset(ROW_PAD, 0.0);
+        ui.picture(&IconRef::App(id.into()), label.cut_left(28.0).center(26.0, 26.0));
+        label.cut_left(12.0);
+        label.cut_right(54.0);
+        ui.text(&name, label, 13.5, 400, ui.c.text);
+        let app = id.to_string();
+        let change = Act::Set(Rc::new(move |c| c.alerts.toggle_flash_app(&app)));
+        ui.toggle(r, ROW_PAD, ROW_RADIUS, on, &name, change);
+        if let Some(s) = ui.out.spots.last_mut() {
+            s.detail = id.into();
+            s.tip = Some(id.into());
+        }
     }
 }
 
@@ -1310,6 +1387,66 @@ fn short_url(u: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::tests::{screen, state, Easel};
+
+    #[test]
+    fn flash_choices_include_each_app_once_and_remember_closed_windows() {
+        use smooth_core::edit::TextBox;
+        use smooth_platform as os;
+        let mut st = state();
+        st.apps.push(os::apps::App { id: "Talk.App".into(), name: "会话".into(), target: r"C:\Tools\Talk.exe".into(), ..Default::default() });
+        st.owner.insert(1, "Talk.App".into());
+        st.owner.insert(2, "Talk.App".into());
+        st.owner.insert(3, "Portable.exe".into());
+        st.cfg.alerts.toggle_flash_app("Zed.exe");
+        let choices = flash_choices(&st);
+        assert_eq!(choices.len(), 3);
+        assert_eq!((choices[0].0, choices[0].2), ("Zed.exe", true));
+        for query in ["会话", "TALK.exe"] {
+            st.drafts.insert(Field::FlashApp, TextBox::new(query));
+            assert_eq!(flash_choices(&st), vec![("Talk.App", "会话".into(), false)]);
+        }
+        st.drafts.clear();
+        st.cfg.alerts.toggle_flash_app("Zed.exe");
+        assert_eq!(flash_choices(&st).len(), 2);
+    }
+
+    #[test]
+    fn selecting_an_app_only_changes_its_flash_reminders() {
+        let easel = Easel::new();
+        let mut st = state();
+        st.owner.insert(1, "Chat.exe".into());
+        st.owner.insert(2, "Mail.exe".into());
+        let page = |st: &State, p| easel.draw(st, screen(1080.0), (612.0, 1500.0), |ui| body(ui, p)).spots;
+        let picker = |st: &State| page(st, Page::Alerts).iter().any(|s| matches!(s.act, Act::Open(What::Settings(Page::FlashApps))));
+        st.cfg.alerts.flashing = true;
+        assert!(!picker(&st));
+        st.cfg.alerts.flash_selected = true;
+        assert!(picker(&st));
+        for on in [false, true] {
+            let row = page(&st, Page::FlashApps).into_iter().find(|s| s.detail == "Chat.exe").unwrap();
+            assert!(matches!(row.role, Role::Toggle(value) if value == on));
+            let Act::Set(change) = row.act else { panic!() };
+            change(&mut st.cfg);
+            assert_eq!(st.cfg.alerts.wants_flash("Chat.exe"), !on);
+            assert!(!st.cfg.alerts.wants_flash("Mail.exe"));
+            assert!(st.cfg.alerts.muted.is_empty());
+        }
+        st.cfg.alerts.flashing = false;
+        assert!(!picker(&st));
+    }
+
+    #[test]
+    fn resetting_notifications_keeps_the_app_list_but_restores_the_defaults() {
+        let mut c = Config::default();
+        c.alerts.flashing = true;
+        c.alerts.flash_selected = true;
+        c.alerts.toggle_flash_app("Talk");
+        let reset = c.reset(&reset(Page::Alerts).1);
+        assert!(!reset.alerts.flashing && !reset.alerts.flash_selected);
+        assert_eq!(reset.alerts.flash_apps, ["Talk"]);
+    }
+
     #[test]
     fn every_setting_is_on_one_page_or_stays_when_all_start_over() {
         // What people have put together themselves, or what is not on a page at all.
@@ -1331,6 +1468,7 @@ mod tests {
             "search.own",
             "search.hidden",
             "alerts.muted",
+            "alerts.flash_apps",
             "weather.town",
             "feeds.github",
             "feeds.calendars",

@@ -952,6 +952,10 @@ pub struct Alerts {
     pub only_ours: bool,
     /// Tell about a window that flashes, too.
     pub flashing: bool,
+    /// Limit flash reminders to the chosen apps. An empty selection then means none.
+    pub flash_selected: bool,
+    /// The same app ids the bar uses. Keep the selection when allowing all apps again.
+    pub flash_apps: Vec<String>,
     /// Where, while the bar is on every screen.
     pub screen: TellOn,
     pub codes: bool,
@@ -1179,6 +1183,18 @@ impl Default for SearchCfg {
         }
     }
 }
+impl Alerts {
+    pub fn wants_flash(&self, id: &str) -> bool {
+        self.flashing && !self.muted.iter().any(|m| m == id) && (!self.flash_selected || self.flash_apps.iter().any(|app| app == id))
+    }
+    pub fn toggle_flash_app(&mut self, id: &str) {
+        if self.flash_apps.iter().any(|a| a == id) {
+            self.flash_apps.retain(|a| a != id);
+        } else {
+            self.flash_apps.push(id.into());
+        }
+    }
+}
 impl Default for Alerts {
     fn default() -> Self {
         Self {
@@ -1188,6 +1204,8 @@ impl Default for Alerts {
             card: Corner::Off,
             only_ours: false,
             flashing: false,
+            flash_selected: false,
+            flash_apps: vec![],
             screen: TellOn::All,
             codes: true,
             over_full: false,
@@ -1371,6 +1389,30 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flash_filter_is_opt_in_and_independent_of_notification_mutes() {
+        assert!(!Alerts::default().wants_flash("Chat"));
+        let mut c = Config::parse("[alerts]\nflashing = true\nmuted = ['Mail']");
+        assert!(c.alerts.wants_flash("Chat"));
+        assert!(!c.alerts.wants_flash("Mail"));
+        c.alerts.flash_selected = true;
+        assert!(!c.alerts.wants_flash("Chat"));
+        c.alerts.toggle_flash_app("Chat");
+        c.alerts.toggle_flash_app("Mail");
+        assert!(c.alerts.wants_flash("Chat"));
+        assert!(!c.alerts.wants_flash("Chat.Profile"));
+        assert!(!c.alerts.wants_flash("Mail"));
+        assert_eq!(c.alerts.muted, ["Mail"]);
+        assert_eq!(Config::parse(&c.text().unwrap()).alerts, c.alerts);
+        c.alerts.toggle_flash_app("Chat");
+        assert!(!c.alerts.wants_flash("Chat"));
+        c.alerts.toggle_flash_app("Chat");
+        c.alerts.flash_selected = false;
+        assert!(c.alerts.wants_flash("Chat.Profile"));
+        c.alerts.flashing = false;
+        assert!(!c.alerts.wants_flash("Chat"));
+    }
     #[test]
     fn a_reset_touches_only_what_it_names() {
         let mut c = Config::default();

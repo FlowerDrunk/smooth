@@ -131,6 +131,7 @@ pub enum Page {
     Quick,
     Search,
     Alerts,
+    FlashApps,
     Keys,
     Ai,
     Feeds,
@@ -175,6 +176,8 @@ pub enum Field {
     Clips,
     /// The search in the settings.
     Find,
+    /// The app picker under Notifications.
+    FlashApp,
 }
 
 #[derive(Clone, Debug, PartialEq)]

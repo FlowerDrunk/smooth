@@ -471,6 +471,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "welcome1" => What::Welcome(1),
         "welcome2" => What::Welcome(2),
         _ => match name.split_once('-') {
+            Some(("settings", "flash-apps")) => {
+                st.cfg.alerts.flashing = true;
+                st.cfg.alerts.flash_selected = true;
+                st.cfg.alerts.flash_apps = vec!["MSEdge".into(), "Notes".into()];
+                What::Settings(Page::FlashApps)
+            }
             Some(("settings", "pill")) => {
                 (st.cfg.pill.at_rest, st.cfg.pill.words) = (AtRest::Words, "Back at two".into());
                 st.bright = Some(70);
