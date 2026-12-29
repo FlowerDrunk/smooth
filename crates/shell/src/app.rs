@@ -1096,6 +1096,13 @@ impl App {
                 st.recent = v;
                 self.dirty |= topic::SEARCH;
             }
+            Msg::JumpList(request, list) => {
+                if st.jump_request == request && matches!(self.shown.menu.as_ref().map(|p| &p.what), Some(What::Menu(menu)) if menu.jump_id() == Some(&list.id)) {
+                    st.jump_list = Some(list);
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Msg::JumpFailed => self.say(tr("Open"), tr("That did not work")),
             Msg::Files(q, v) => {
                 if st.draft(Field::Search).trim() == q {
                     st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
@@ -1671,7 +1678,7 @@ impl App {
         });
         let island = match &what {
             What::Widget(i) => *i,
-            What::Weather | What::Quick(_) => Island::Status,
+            What::Weather | What::Quick(_) | What::Calendar => Island::Status,
             What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
@@ -1748,9 +1755,9 @@ impl App {
                 }
             }
             What::Clips => self.open_clips(),
-            What::Home => {
-                self.st.day = self.st.today();
+            What::Home | What::Calendar => {
                 self.st.now = util::local_now();
+                self.st.day = self.st.today();
             }
             What::Quick(q) => {
                 let _ = self.to.power.send(power::Pick::Refresh);
@@ -1830,12 +1837,22 @@ impl App {
     }
     pub fn close_menu(&mut self) {
         if self.shown.menu.take().is_some() {
+            self.st.jump_list = None;
+            self.shown.tip = None;
             self.focus = None;
             self.dirty |= topic::VIEW;
         }
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
         self.clear_tray_menu();
+        self.st.jump_list = None;
+        if let What::Menu(menu) = &what {
+            if let Some(id) = menu.jump_id() {
+                let exe = self.st.app(id).map(|a| a.target.as_str()).filter(|p| !p.is_empty()).or_else(|| self.st.windows_on(id, monitor).first().map(|w| w.exe.as_str())).unwrap_or(id).to_owned();
+                self.st.jump_request = self.st.jump_request.wrapping_add(1);
+                jobs::jump_list(&self.link, self.st.jump_request, id.to_owned(), exe, self.st.cfg.search.recent);
+            }
+        }
         self.shown.tip = None;
         self.cancel(Tick::Tip);
         self.focus = None;

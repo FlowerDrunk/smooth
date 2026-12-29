@@ -311,7 +311,7 @@ impl App {
     pub fn show_tip(&mut self) {
         let Some((win, slot, Some(place))) = self.hover else { return };
         let Some(n) = self.index(win) else { return };
-        if !matches!(self.grab, Grab::None) || self.shown.menu.is_some() {
+        if !matches!(self.grab, Grab::None) || self.shown.menu.is_some() && slot != Slot::Menu {
             return;
         }
         let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
@@ -328,7 +328,7 @@ impl App {
             return self.open_soft(What::Shot, mon, r);
         }
         if let Some(t) = s.tip.filter(|t| !t.is_empty()) {
-            if self.soft {
+            if self.soft && slot != Slot::Menu {
                 self.close(false);
             }
             self.shown.tip = Some(Panel { what: What::Tip(t), monitor: mon, from: r });

@@ -310,12 +310,24 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
                 }
             });
-            let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
-            chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
-                f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
+            let calendar = st.cfg.home.calendar && super::calendar::enabled();
+            let now = if calendar { super::calendar::description(day) } else { smooth_core::i18n::long_date(day) } + ", " + &st.clock(minutes(st.now));
+            let (title, action) = if calendar { (tr("Calendar"), What::Calendar) } else { (tr("Home"), What::Home) };
+            chunk(f, title, now.clone(), Act::Toggle(action), &mut |f| {
+                if calendar {
+                    let label = format!("{}/{} {}", day.m, day.d, weekday_short(day.weekday()));
+                    f.text(&label, 12.5, 500, c.text);
+                } else {
+                    f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
+                }
                 f.gap(7.0);
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
             });
+            if calendar {
+                if let Some(spot) = f.ui.as_mut().and_then(|ui| ui.out.spots.last_mut()) {
+                    spot.tip = Some(now);
+                }
+            }
             f.gap(6.0);
             return;
         }

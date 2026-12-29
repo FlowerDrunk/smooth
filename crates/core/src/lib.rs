@@ -3,6 +3,7 @@ pub mod agents;
 pub mod bar_background;
 pub mod bubble;
 pub mod calc;
+pub mod cn_calendar;
 pub mod codes;
 pub mod config;
 pub mod date;

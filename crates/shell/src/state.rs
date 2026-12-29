@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 pub enum What {
     Island(Island),
     Home,
+    Calendar,
     Start,
     Code,
     /// What was copied, to choose from.
@@ -71,6 +72,15 @@ pub enum Menu {
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
+}
+
+impl Menu {
+    pub fn jump_id(&self) -> Option<&str> {
+        match self {
+            Self::App(id) | Self::StartApp(id) if !id.starts_with("steam:") => Some(id),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,6 +170,7 @@ pub enum Act {
     Launch(String),
     Admin(String),
     NewWindow(String),
+    Jump(os::jump::Action),
     Pin(String),
     Unpin(String),
     StartPin(String, bool),
@@ -412,6 +423,9 @@ pub struct State {
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
+    /// A menu owns its results. Reopening the same app starts a new request.
+    pub jump_request: u64,
+    pub jump_list: Option<os::jump::List>,
     pub timer: Option<Timer>,
 
     // The interface itself.
@@ -497,6 +511,8 @@ impl State {
             wallpaper: None,
             wallpapers: vec![],
             recent: vec![],
+            jump_request: 0,
+            jump_list: None,
             timer: None,
             tab: Tab::Stash,
             day: Date::of(now),
@@ -642,6 +658,12 @@ impl State {
         // Without a time they are kept at midnight.
         let own = self.own.iter().filter(|e| minutes(e.start) != 0).map(|e| (e.start, e.title.as_str()));
         events.chain(own).filter(|e| (self.now - 300..=self.now + 3600).contains(&e.0)).min_by_key(|e| e.0)
+    }
+    /// Only the dots are needed for unselected days. Avoid copying and sorting the event titles.
+    pub fn event_dots(&self, day: Date) -> usize {
+        let (a, b) = (day.at(0), day.add(1).at(0));
+        let feed = self.events.iter().filter(|e| e.start < b && e.end.max(e.start + 1) > a).take(3).count();
+        feed + self.own.iter().filter(|e| (a..b).contains(&e.start)).take(3 - feed).count()
     }
     /// Events of one day, own ones included, in order: start, end, title, place, index of an own event.
     pub fn agenda(&self, day: Date) -> Vec<(i64, i64, String, String, Option<usize>)> {
