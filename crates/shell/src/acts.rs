@@ -240,6 +240,11 @@ impl App {
                 self.st.day = d;
                 self.dirty |= topic::VIEW;
             }
+            Act::Month if crate::views::calendar::enabled() => {
+                let day = self.st.day;
+                self.open(What::Calendar, Some(at.monitor), None);
+                self.st.day = day;
+            }
             Act::Month => {
                 self.st.month ^= true;
                 self.dirty |= topic::VIEW;

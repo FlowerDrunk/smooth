@@ -89,6 +89,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     Some(vec![match name {
         "bar" => return Some(vec![]),
         "home" => What::Home,
+        "calendar" => What::Calendar,
+        _ if name.starts_with("calendar-") => {
+            st.day = Date::parse(name.strip_prefix("calendar-")?)?;
+            st.now = st.day.at(10 * 60);
+            What::Calendar
+        }
+        "month" if views::calendar::enabled() => What::Calendar,
         "month" => {
             st.month = true;
             st.tab = Tab::Todo;

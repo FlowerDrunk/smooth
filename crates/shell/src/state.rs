@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 pub enum What {
     Island(Island),
     Home,
+    Calendar,
     Start,
     Code,
     /// What was copied, to choose from.
@@ -642,6 +643,12 @@ impl State {
         // Without a time they are kept at midnight.
         let own = self.own.iter().filter(|e| minutes(e.start) != 0).map(|e| (e.start, e.title.as_str()));
         events.chain(own).filter(|e| (self.now - 300..=self.now + 3600).contains(&e.0)).min_by_key(|e| e.0)
+    }
+    /// Only the dots are needed for unselected days. Avoid copying and sorting the event titles.
+    pub fn event_dots(&self, day: Date) -> usize {
+        let (a, b) = (day.at(0), day.add(1).at(0));
+        let feed = self.events.iter().filter(|e| e.start < b && e.end.max(e.start + 1) > a).take(3).count();
+        feed + self.own.iter().filter(|e| (a..b).contains(&e.start)).take(3 - feed).count()
     }
     /// Events of one day, own ones included, in order: start, end, title, place, index of an own event.
     pub fn agenda(&self, day: Date) -> Vec<(i64, i64, String, String, Option<usize>)> {
