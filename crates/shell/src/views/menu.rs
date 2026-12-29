@@ -3,10 +3,12 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
+use smooth_core::color::rgb;
 use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
 use smooth_core::stash::StashKind;
+use smooth_platform::jump::{Action, Group, List, Section};
 
 struct Item {
     glyph: char,
@@ -159,17 +161,122 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     }
 }
 
+const SECTION: f32 = 28.0;
+const FILE: f32 = 42.0;
+
+fn rows(v: &[Option<Item>]) -> f32 {
+    v.iter().map(|i| if i.is_some() { ROW } else { GAP }).sum()
+}
+
+fn destinations<'a>(st: &'a State, m: &Menu) -> Option<&'a List> {
+    let id = m.jump_id()?;
+    st.jump_list.as_ref().filter(|j| j.id == id && !j.groups.is_empty())
+}
+
+fn height(list: &List) -> f32 {
+    list.groups.iter().map(|group| SECTION + group.items.iter().map(|i| if i.action.path().is_some() { FILE } else { ROW }).sum::<f32>()).sum()
+}
+
+fn section_title(group: &Group, projects: bool) -> &str {
+    match &group.section {
+        Section::Pinned => tr("Pinned"),
+        Section::Recent if projects => tr("Recent projects"),
+        Section::Recent => tr("Recent"),
+        Section::Frequent => tr("Frequent"),
+        Section::Tasks => tr("Tasks"),
+        Section::Custom(title) if title.trim().is_empty() || title.starts_with('@') => tr("Recent"),
+        Section::Custom(title) => title,
+    }
+}
+
+/// Keep the last components of long paths so equally named solutions can be told apart.
+fn parent(path: &str) -> String {
+    let parent = std::path::Path::new(path).parent().and_then(|p| p.to_str()).unwrap_or("");
+    match parent.char_indices().rev().nth(33) {
+        Some((start, _)) => format!("…{}", &parent[start..]),
+        None => parent.to_owned(),
+    }
+}
+
+pub fn jump_list(ui: &mut Ui, m: &Menu) {
+    let Some(list) = destinations(ui.st, m) else { return };
+    let c = ui.c;
+    let mut area = ui.p.area();
+    for group in &list.groups {
+        let mut heading = area.cut_top(SECTION).inset(11., 0.);
+        let count = heading.cut_right(32.).center(28., 18.);
+        ui.p.fill(count, 9., c.accent.alpha(0.11));
+        ui.center(&group.items.len().to_string(), count, 11.0, 600, c.accent);
+        ui.text(section_title(group, list.projects), heading, 12., 600, c.dim);
+        for item in &group.items {
+            let path = item.action.path();
+            let r = area.cut_top(if path.is_some() { FILE } else { ROW }).inset(1., 0.);
+            let spot = ui.spot(r, &item.title, 10., Act::Jump(item.action.clone()));
+            if let Some(path) = path {
+                spot.detail = path.to_owned();
+                spot.tip = Some(path.to_owned());
+            } else {
+                spot.tip = Some(item.title.clone());
+            }
+            let mut line = r.inset(10., 0.);
+            let badge = line.cut_left(26.).center(26., 26.);
+            line.cut_left(9.);
+            let glyph = match item.action {
+                Action::Folder(_) => g::FOLDER,
+                Action::Task(..) if group.section == Section::Tasks => g::LINK,
+                Action::Task(..) => g::RIGHT,
+                _ if list.projects => g::CODE,
+                _ => g::FILE,
+            };
+            let tint = if list.projects {
+                if c.dark {
+                    rgb(0xc7afff)
+                } else {
+                    rgb(0x7042a3)
+                }
+            } else {
+                c.accent
+            };
+            ui.p.fill(badge, 8., tint.alpha(0.105));
+            ui.p.icon(glyph, badge, 14., tint);
+            if group.section == Section::Pinned {
+                ui.p.icon(g::PIN, line.cut_right(20.), 11., c.dim);
+            }
+            if let Some(path) = path {
+                let mut lines = line.center(line.w, 35.);
+                ui.text(&item.title, lines.cut_top(19.), 13., 600, c.text);
+                ui.text(&parent(path), lines, 11., 400, c.dim);
+            } else {
+                ui.text(&item.title, line, 13., 400, c.text);
+            }
+        }
+    }
+}
+
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let v = items(st, ctx.monitor, m);
     let w = v.iter().flatten().map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
     let w = w.fold(120.0, f32::max).min(320.0);
-    (w.ceil() + 68.0, v.iter().map(|i| if i.is_some() { ROW } else { GAP }).sum::<f32>() + 14.0)
+    let (w, h) = (w.ceil() + 68., rows(&v) + 14.);
+    let Some(list) = destinations(st, m) else { return (w, h) };
+    let free = ctx.h - crate::layout::STRIP - 24. - h - GAP;
+    let visible = height(list).min(SECTION + FILE * 7.).min(free.max(0.));
+    (w.max(318.).min(ctx.w - 16.), h + visible + GAP)
 }
 
 pub fn draw(ui: &mut Ui, m: &Menu) {
     let c = ui.c;
     let mut a = ui.p.area().inset(7.0, 7.0);
-    for i in items(ui.st, ui.ctx.monitor, m) {
+    let v = items(ui.st, ui.ctx.monitor, m);
+    if let Some(list) = destinations(ui.st, m) {
+        let n = a.h - rows(&v) - GAP;
+        if n > 0. {
+            ui.out.body = Some((a.cut_top(n), height(list)));
+        }
+        let divider = a.cut_top(GAP);
+        ui.p.fill(rect(divider.x + 8., divider.cy() - 0.5, divider.w - 16., 1.), 0., c.line);
+    }
+    for i in v {
         let Some(i) = i else {
             let r = a.cut_top(GAP);
             ui.p.fill(rect(r.x + 8.0, r.cy() - 0.5, r.w - 16.0, 1.0), 0.0, c.line);
@@ -189,5 +296,27 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         }
         q.cut_left(12.0);
         ui.text(&i.label, q, 13.0, 400, col);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smooth_platform::{jump, util::SystemLook};
+
+    #[test]
+    fn only_a_matching_app_menu_can_display_destinations() {
+        let look = SystemLook { dark: true, transparency: true, animations: false, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let id = "VisualStudio.Test".to_string();
+        let app = Menu::App(id.clone());
+        assert!(destinations(&st, &app).is_none());
+        let item = jump::Item { title: "Atlas.sln".into(), action: Action::Document("devenv.exe".into(), r"D:\Work\Atlas.sln".into()) };
+        let group = Group { section: Section::Recent, items: vec![item] };
+        st.jump_list = Some(List { id: id.clone(), projects: true, groups: vec![group] });
+        assert_eq!(height(destinations(&st, &app).unwrap()), SECTION + FILE);
+        assert!(destinations(&st, &Menu::StartApp(id)).is_some());
+        assert!(destinations(&st, &Menu::App("Other".into())).is_none());
+        assert!(destinations(&st, &Menu::Bar).is_none());
     }
 }

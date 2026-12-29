@@ -73,6 +73,15 @@ pub enum Menu {
     Tray(Option<u32>, String),
 }
 
+impl Menu {
+    pub fn jump_id(&self) -> Option<&str> {
+        match self {
+            Self::App(id) | Self::StartApp(id) if !id.starts_with("steam:") => Some(id),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     General,
@@ -160,6 +169,7 @@ pub enum Act {
     Launch(String),
     Admin(String),
     NewWindow(String),
+    Jump(os::jump::Action),
     Pin(String),
     Unpin(String),
     StartPin(String, bool),
@@ -412,6 +422,9 @@ pub struct State {
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
+    /// A menu owns its results. Reopening the same app starts a new request.
+    pub jump_request: u64,
+    pub jump_list: Option<os::jump::List>,
     pub timer: Option<Timer>,
 
     // The interface itself.
@@ -497,6 +510,8 @@ impl State {
             wallpaper: None,
             wallpapers: vec![],
             recent: vec![],
+            jump_request: 0,
+            jump_list: None,
             timer: None,
             tab: Tab::Stash,
             day: Date::of(now),

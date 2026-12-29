@@ -205,6 +205,25 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
+        "menu-projects" => {
+            use os::jump::{Action, Group, Item, List, Section};
+            let id = "Notes".to_string();
+            let items = [
+                ("Studio", "Atlas.slnx"),
+                ("地图工具", "MapEditor.sln"),
+                ("Desktop", "Studio.Desktop.csproj"),
+                ("开发工具", "LayoutTools.sln"),
+                ("Archive", "Atlas.slnx"),
+                ("Library", "Data.Core.csproj"),
+                ("Samples", "Showcase.sln"),
+                ("Playground", "Demo.sln"),
+            ]
+            .into_iter()
+            .map(|(folder, name)| Item { title: name.into(), action: Action::Document("devenv.exe".into(), format!(r"D:\Projects\{folder}\{name}")) })
+            .collect();
+            st.jump_list = Some(List { id: id.clone(), projects: true, groups: vec![Group { section: Section::Recent, items }] });
+            What::Menu(Menu::App(id))
+        }
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
