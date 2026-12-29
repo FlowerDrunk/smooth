@@ -1,4 +1,5 @@
 //! One screen: its two windows, the islands and whatever is open above them.
+use crate::background::{Background, Row};
 use crate::clips::Flight;
 use crate::layout;
 use crate::state::*;
@@ -9,6 +10,7 @@ use crate::win;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
+use smooth_core::bar_background::Tones;
 use smooth_core::config::{Edge, Island};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
@@ -149,6 +151,7 @@ pub struct Overlay {
     thumbs_for: Vec<(isize, Rect)>,
     strip: Option<Strip>,
     strip_at: Option<Instant>,
+    background: Option<Background>,
     pub bar: Vec<(Island, Surface)>,
     /// What takes each of them over the edge and back.
     carriers: Vec<(Island, Carrier)>,
@@ -218,6 +221,7 @@ impl Overlay {
             thumbs_for: vec![],
             strip: None,
             strip_at: None,
+            background: None,
             bar: vec![],
             carriers: vec![],
             pop: None,
@@ -276,6 +280,7 @@ impl Overlay {
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             s.redo(&cx, &self.style)?;
         }
+        self.style_islands()?;
         self.target = None;
         Ok(())
     }
@@ -283,13 +288,46 @@ impl Overlay {
     /// Keep maximised windows off the bar.
     pub fn reserve(&mut self, st: &State, on: bool) {
         if !on {
-            self.strip = None;
-            self.strip_at = None;
+            self.forget_strip();
             return;
         }
         let height = (layout::STRIP * self.scale).round() as i32;
         self.strip.get_or_insert_with(|| Strip::new(self.show, win::STRIP)).set(&self.m, st.cfg.bar.edge == Edge::Top, height);
         self.strip_at = Some(Instant::now());
+        let _ = self.update_background(st);
+    }
+    pub fn update_background(&mut self, st: &State) -> Result<()> {
+        if !st.cfg.bar.adaptive_background || self.strip.is_none() {
+            self.remove_background();
+        } else if self.background.is_none() {
+            let height = (layout::STRIP * self.scale).round() as i32;
+            let layer = Background::new(&self.gfx.compositor, &self.m, height, st)?;
+            layer.visual.SetIsVisible(!self.kept_off)?;
+            self.bars.Parent()?.Children()?.InsertAtBottom(&layer.visual)?;
+            self.background = Some(layer);
+            self.style_islands()?;
+        }
+        Ok(())
+    }
+    fn remove_background(&mut self) {
+        if let Some(layer) = self.background.take() {
+            let _ = self.bars.Parent().and_then(|root| root.Children()?.Remove(&layer.visual));
+            let _ = self.style_islands();
+        }
+    }
+    fn style_islands(&self) -> Result<()> {
+        for (_, surface) in &self.bar {
+            surface.glass.on_strip(self.background.is_some() && !self.kept_off && matches!(surface.what, What::Island(_)), &self.style)?;
+        }
+        Ok(())
+    }
+    pub fn sample_row(&self) -> Option<Row> {
+        self.background.as_ref().filter(|_| !self.kept_off && self.side == Side::Here).map(|layer| layer.row)
+    }
+    pub fn bar_colours(&mut self, st: &State, app: Option<Tones>) {
+        if let Some(layer) = &mut self.background {
+            let _ = layer.paint(&self.gfx.compositor, st, app);
+        }
     }
     /// Re-apply the reserved strip if Explorer dropped it from this screen's work area.
     pub fn check_strip(&mut self, st: &State) {
@@ -313,6 +351,7 @@ impl Overlay {
     pub fn forget_strip(&mut self) {
         self.strip = None;
         self.strip_at = None;
+        self.remove_background();
     }
 
     /// Bring everything on this screen in line with the state.
@@ -357,7 +396,9 @@ impl Overlay {
                 Some(k) => {
                     let (_, mut s) = old.remove(k);
                     let held = shown.held.is_some_and(|h| h.0 == *i);
-                    let opens = matches!(s.what, What::Island(_)) && !matches!(what, What::Island(_));
+                    let was_island = matches!(s.what, What::Island(_));
+                    let island = matches!(what, What::Island(_));
+                    let opens = was_island && !island;
                     // Growing swings a little, going back does not.
                     let spring = match panel {
                         _ if held || unseen => None,
@@ -365,6 +406,9 @@ impl Overlay {
                         _ => motion.panel(),
                     };
                     s.update(&cx, &what, *r, dirty, spring)?;
+                    if was_island != island && self.background.is_some() {
+                        s.glass.on_strip(island && !self.kept_off, &self.style)?;
+                    }
                     if opens || held {
                         s.glass.lift(0.0, motion.feedback())?;
                         // Panels lie above the other islands.
@@ -380,6 +424,9 @@ impl Overlay {
                 }
                 None => {
                     let s = Surface::new(&cx, &self.style, size, &what, *r, edge)?;
+                    if self.background.is_some() && !self.kept_off && matches!(what, What::Island(_)) {
+                        s.glass.on_strip(true, &self.style)?;
+                    }
                     let c = Carrier::new(&self.gfx, &s.glass)?;
                     self.bars.Children()?.InsertAtTop(&c.visual)?;
                     if first || !self.side.shows(*i) {
@@ -782,6 +829,10 @@ impl Overlay {
     /// Leave the edge to what is full screen: neither the pointer nor clicks end up with us there.
     pub fn keep_off(&mut self, st: &State, on: bool) {
         if std::mem::replace(&mut self.kept_off, on) != on {
+            if let Some(layer) = &self.background {
+                let _ = layer.visual.SetIsVisible(!on);
+                let _ = self.style_islands();
+            }
             self.mask(st);
         }
     }

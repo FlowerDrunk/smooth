@@ -148,6 +148,41 @@ pub fn save_png(path: &std::path::Path, p: &Pixels) -> Result<()> {
     }
 }
 
+/// A single scanline, decimated by GDI before readback. No whole-screen
+/// bitmap is allocated. Like the colour picker, this belongs off the UI thread.
+pub fn edge_colours(x: i32, y: i32, width: i32) -> Option<smooth_core::bar_background::Tones> {
+    use smooth_core::bar_background::{tones, SAMPLES};
+    if width <= 0 {
+        return None;
+    }
+    unsafe {
+        let screen = GetDC(None);
+        if screen.is_invalid() {
+            return None;
+        }
+        let dc = CreateCompatibleDC(Some(screen));
+        let bitmap = CreateCompatibleBitmap(screen, SAMPLES as i32, 1);
+        let mut copied = false;
+        if !dc.is_invalid() && !bitmap.is_invalid() {
+            let old = SelectObject(dc, bitmap.into());
+            if !old.is_invalid() {
+                SetStretchBltMode(dc, COLORONCOLOR);
+                copied = StretchBlt(dc, 0, 0, SAMPLES as i32, 1, Some(screen), x, y, width, 1, SRCCOPY).as_bool();
+                SelectObject(dc, old);
+            }
+        }
+        if !dc.is_invalid() {
+            let _ = DeleteDC(dc);
+        }
+        ReleaseDC(None, screen);
+        let row = if copied { from_hbitmap(bitmap) } else { None };
+        if !bitmap.is_invalid() {
+            let _ = DeleteObject(bitmap.into());
+        }
+        tones(&row?.bgra)
+    }
+}
+
 /// Pixels of a GDI bitmap. Frees nothing.
 pub fn from_hbitmap(b: HBITMAP) -> Option<Pixels> {
     unsafe {

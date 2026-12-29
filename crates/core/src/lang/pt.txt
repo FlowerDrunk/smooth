@@ -267,6 +267,7 @@ Replace the taskbar = Substituir a barra de tarefas
 The Windows taskbar hides while this runs = A barra do Windows fica oculta enquanto ele roda
 Keep space for the bar = Reservar espaço para a barra
 Maximised windows end above it = As janelas maximizadas terminam acima dela
+Match background to app colours = Combinar o fundo com as cores dos aplicativos
 Step aside for games = Dar lugar aos jogos
 Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings = Oculta a barra em jogos em tela cheia. Win e Alt+Tab seguem suas configurações de atalhos
 Glass = Vidro

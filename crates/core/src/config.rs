@@ -193,6 +193,8 @@ pub struct Bar {
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
+    /// Blend the reserved strip with the windows next to it.
+    pub adaptive_background: bool,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
@@ -346,6 +348,7 @@ impl Default for Bar {
             floating_panels: false,
             hide: Hide::Never,
             reserve_space: true,
+            adaptive_background: false,
             icon_size: 26.0,
             magnify: true,
             middle_click_closes: false,
@@ -480,6 +483,17 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bar_background_is_opt_in_and_keeps_the_reserved_area() {
+        let mut c = Config::parse("[bar]\nreserve_space = true\nhide = \"never\"\nicon_size = 24.0");
+        assert!(!c.bar.adaptive_background);
+        c.bar.adaptive_background = true;
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert!(saved.bar.adaptive_background && saved.bar.reserve_space);
+        assert_eq!(saved.bar.hide, Hide::Never);
+        assert_eq!(saved.bar.icon_size, 24.0);
+    }
+
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

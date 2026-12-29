@@ -1,5 +1,7 @@
 //! Work done away from the interface: files, network, pictures. Each job sends its result back.
+use crate::background::Row;
 use smooth_core::agents::Agent;
+use smooth_core::bar_background::Tones;
 use smooth_core::color::Color;
 use smooth_core::date::{self, Date};
 use smooth_core::feeds::{self, Town, Weather};
@@ -34,6 +36,7 @@ pub enum Msg {
     Notes(os::notify::Event),
     Tray(os::tray::Event),
     Windows(os::wins::Change),
+    BarColours(Row, Tones),
     Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),
     Copied(Copied),
     /// The pointer moves with something dragged out of the stash.
@@ -100,6 +103,25 @@ impl Link {
         let me = Mutex::new(self.clone());
         Arc::new(move |v| me.lock().unwrap().send(wrap(v)))
     }
+}
+
+/// Read only on request. Coalesce batches while a window changes screens.
+pub fn bar_colours(link: &Link) -> Sender<Vec<Row>> {
+    let (tx, rx) = channel::<Vec<Row>>();
+    let link = link.clone();
+    thread("bar colours", move || {
+        while let Ok(mut batch) = rx.recv() {
+            while let Ok(next) = rx.try_recv() {
+                batch = next;
+            }
+            for row in batch {
+                if let Some(colors) = os::image::edge_colours(row.x, row.y, row.width) {
+                    link.send(Msg::BarColours(row, colors));
+                }
+            }
+        }
+    });
+    tx
 }
 
 /// Loads pictures. Windows takes some 35 ms for one icon of a store app, hence several threads.

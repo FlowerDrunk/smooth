@@ -260,6 +260,14 @@ impl Glass {
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
     }
 
+    /// A live host backdrop looks through the entire window, including any
+    /// material drawn inside it. On a coloured strip let the glass tint sit
+    /// directly on that material, with just a soft contact shadow.
+    pub fn on_strip(&self, on: bool, style: &GlassStyle) -> Result<()> {
+        self.shadow.SetOpacity(if on { 0.21 } else { 1.0 })?;
+        self.backdrop.SetIsVisible(!on || !matches!(style.backdrop, Backdrop::Live))
+    }
+
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
         let s = Vector2 { X: w, Y: h };
         self.rim.SetSize(s)?;

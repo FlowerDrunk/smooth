@@ -1,5 +1,6 @@
 //! The program: one thread that waits, hears what happened, changes the state and repaints
 //! what the change touched. Between events it sleeps.
+use crate::background::Row;
 use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg, StatsAsk};
 use crate::overlay::{in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
@@ -44,6 +45,7 @@ pub enum Tick {
     Windows,
     /// Is anything covering a screen?
     Look,
+    BarColours,
     Cover,
     Tip,
     /// The pointer left a preview.
@@ -129,6 +131,7 @@ pub struct Services {
     pub light: Sender<power::Cmd>,
     pub power: Sender<power::Pick>,
     pub stats: Sender<StatsAsk>,
+    bar_colours: Option<Sender<Vec<Row>>>,
     pub clips: Sender<()>,
     pub loader: Loader,
 }
@@ -271,6 +274,7 @@ impl App {
             light: power::brightness(link.post(Msg::Screens)),
             power: power::schemes(link.post(Msg::Schemes)),
             stats: jobs::stats(&link),
+            bar_colours: None,
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
         };
@@ -610,6 +614,7 @@ impl App {
                 self.look_around();
                 self.after(Tick::Look, 2000);
             }
+            Tick::BarColours => self.sample_bar(),
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
@@ -984,6 +989,9 @@ impl App {
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
+                if self.st.cfg.bar.adaptive_background {
+                    self.later(Tick::BarColours, 100);
+                }
                 if self.game {
                     self.after(Tick::Windows, 40);
                 }
@@ -999,6 +1007,11 @@ impl App {
                 if !self.run.trial {
                     taskbar::cover();
                     self.after(Tick::Cover, 300);
+                }
+            }
+            Msg::BarColours(row, colors) => {
+                if let Some(s) = self.screens.iter_mut().find(|s| s.sample_row() == Some(row)) {
+                    s.bar_colours(st, Some(colors));
                 }
             }
             Msg::Stats(s, top) => {
@@ -1443,6 +1456,31 @@ impl App {
         }
     }
 
+    /// Let window animations settle before sampling. Leave the colour alone
+    /// while our own panels or previews could cover that row.
+    fn sample_bar(&mut self) {
+        if !self.visible || self.game || self.shown.menu.is_some() || self.shown.cargo.is_some() {
+            return;
+        }
+        let mut rows = Vec::new();
+        for s in &mut self.screens {
+            let Some(row) = s.sample_row() else { continue };
+            if self.shown.panel.as_ref().is_some_and(|p| p.monitor == row.monitor && !in_the_middle(&p.what)) {
+                continue;
+            }
+            let line = (row.x, row.y, row.x + row.width, row.y + 1);
+            if self.st.wins.iter().any(|w| !w.minimized && wins::reaches(w.hwnd, row.monitor, line)) {
+                rows.push(row);
+            } else {
+                s.bar_colours(&self.st, None);
+            }
+        }
+        if !rows.is_empty() {
+            let worker = self.to.bar_colours.get_or_insert_with(|| jobs::bar_colours(&self.link));
+            let _ = worker.send(rows);
+        }
+    }
+
     /// Step aside on screens where something covers everything; respect the Start and switcher preferences in games.
     pub fn look_around(&mut self) {
         let foreground = wins::foreground();
@@ -1497,6 +1535,11 @@ impl App {
             self.close(false);
         }
         self.aside();
+        // Reuse the existing window check for in-place changes such as a
+        // browser tab switching themes. No new repeating timer.
+        if self.screens.iter().any(|s| s.sample_row().is_some()) {
+            self.after(Tick::BarColours, 100);
+        }
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
@@ -2139,6 +2182,16 @@ impl App {
         if g(&was) != g(&now) {
             self.take_over();
             self.look_around();
+        }
+        if was.bar.adaptive_background != now.bar.adaptive_background {
+            for screen in &mut self.screens {
+                let _ = screen.update_background(&self.st);
+            }
+            if now.bar.adaptive_background {
+                self.after(Tick::BarColours, 100);
+            } else {
+                self.to.bar_colours = None;
+            }
         }
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();
