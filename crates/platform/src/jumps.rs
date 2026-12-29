@@ -1,8 +1,12 @@
 //! Reads the lists that programs hand to the taskbar for the menu of their button.
-use smooth_core::jumps::{file_name, Group, Jump};
+use crate::util::{reg_u32, take};
+use smooth_core::jumps::{documents, file_name, Group, Jump};
+use std::path::Path;
 use windows::core::*;
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::System::Com::*;
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+use windows::Win32::UI::Shell::Common::IObjectArray;
 use windows::Win32::UI::Shell::PropertiesSystem::*;
 use windows::Win32::UI::Shell::*;
 
@@ -17,6 +21,44 @@ pub fn read(id: &str) -> Vec<Group> {
         Ok(m) if m.len() < 4 << 20 => std::fs::read(&file).map(|b| parse(&b)).unwrap_or_default(),
         _ => vec![],
     }
+}
+
+fn history_enabled() -> bool {
+    let explorer = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
+    let policy = r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer";
+    reg_u32(HKEY_CURRENT_USER, explorer, "Start_TrackDocs") != Some(0)
+        && ![HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].iter().any(|&key| reg_u32(key, policy, "NoRecentDocsHistory") == Some(1) || reg_u32(key, policy, "NoRecentDocsMenu") == Some(1))
+}
+
+/// Files Windows remembers for this app, even when the app gives the taskbar no shortcuts of its own.
+pub fn recent(id: &str) -> Vec<(String, String)> {
+    if !history_enabled() {
+        return vec![];
+    }
+    const LIMIT: u32 = 32;
+    let read = || -> Result<IObjectArray> {
+        unsafe {
+            let lists: IApplicationDocumentLists = CoCreateInstance(&ApplicationDocumentLists, None, CLSCTX_INPROC_SERVER)?;
+            lists.SetAppID(&HSTRING::from(id))?;
+            lists.GetList(ADLT_RECENT, LIMIT)
+        }
+    };
+    let Ok(list) = read() else { return vec![] };
+    let n = unsafe { list.GetCount() }.unwrap_or(0).min(LIMIT);
+    if n == 0 {
+        return vec![];
+    }
+    let files = (0..n).filter_map(|i| unsafe {
+        let item: IShellItem = list.GetAt(i).ok()?;
+        Some(take(item.GetDisplayName(SIGDN_FILESYSPATH).ok()?))
+    });
+    // Ignore stale entries without probing network shares or removable drives.
+    let fixed = crate::stats::fixed();
+    let local = files.filter(|p| {
+        let [drive, b':', b'\\', ..] = p.as_bytes() else { return false };
+        fixed.contains(&char::from(drive.to_ascii_uppercase())) && Path::new(p).is_file()
+    });
+    documents(local)
 }
 
 struct Reader(IStream);

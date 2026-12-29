@@ -1741,6 +1741,12 @@ impl App {
                 st.recent = v;
                 self.dirty |= topic::SEARCH;
             }
+            Msg::Documents(turn, files) => {
+                if jobs::DOCUMENTS.counts(turn) && self.shown.menu.is_some() && st.cfg.bar.jumps && st.cfg.search.recent && !files.is_empty() {
+                    st.documents = files;
+                    self.dirty |= topic::VIEW;
+                }
+            }
             Msg::Files(q, v) => {
                 if st.draft(Field::Search).trim() == q {
                     st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
@@ -2772,6 +2778,8 @@ impl App {
     }
     pub fn close_menu(&mut self) {
         if self.shown.menu.take().is_some() {
+            self.st.jumps.clear();
+            self.st.documents.clear();
             self.show_focus(None);
             self.dirty |= topic::VIEW;
         }
@@ -2786,8 +2794,14 @@ impl App {
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
         self.clear_tray_menu();
-        if let What::Menu(Menu::App(id)) = &what {
-            self.st.jumps = if self.st.cfg.bar.jumps { smooth_platform::jumps::read(id) } else { vec![] };
+        let turn = jobs::DOCUMENTS.next();
+        self.st.documents.clear();
+        if let What::Menu(Menu::App(id) | Menu::One(id, _)) = &what {
+            let st = &mut self.st;
+            st.jumps = if st.cfg.bar.jumps { os::jumps::read(id) } else { vec![] };
+            if st.wants_documents(id) {
+                jobs::documents(&self.link, turn, id.clone());
+            }
         }
         if what == What::Menu(Menu::Fonts) {
             self.st.fonts = self.gfx.shared.families();

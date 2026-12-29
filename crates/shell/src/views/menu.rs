@@ -57,7 +57,14 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let mut v = vec![];
             // Above the rest, as on the taskbar of Windows. The other lines need about 400 pixels.
             let most = (((ctx.h - 480.0) / ROW) as usize).clamp(3, 12);
-            for group in jumps::fit(&st.jumps, most, &["New window", tr("New window")]) {
+            let groups = jumps::fit(&st.jumps, most, &["New window", tr("New window")]);
+            let left = most - groups.iter().map(|g| g.jumps.len()).sum::<usize>();
+            if left > 0 && !st.documents.is_empty() {
+                v.push(i(QUESTION, tr("Recent"), Act::None));
+                v.extend(st.documents.iter().take(left).map(|(name, path)| i(g::CLOCK, name, Act::Document(id.clone(), path.clone()))));
+                v.push(None);
+            }
+            for group in groups {
                 let glyph = if group.title.is_empty() { g::RIGHT } else { g::CLOCK };
                 if !group.title.is_empty() {
                     v.push(i(QUESTION, &group.title, Act::None));
@@ -437,6 +444,22 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recent_files_leave_room_for_tasks_and_open_with_the_right_app() {
+        let mut st = crate::ui::tests::state();
+        let id = "notes!App";
+        let task = jumps::Jump { label: "New note".into(), ..Default::default() };
+        st.jumps = vec![jumps::Group { title: String::new(), jumps: vec![task] }];
+        st.documents = jumps::documents([r"C:\A B\one.txt", r"C:\two.txt", r"C:\three.txt"].map(String::from));
+        for menu in [Menu::App(id.into()), Menu::One(id.into(), 1)] {
+            let all = items(&st, crate::ui::tests::screen(600.0), &menu);
+            let mut acts = all.iter().flatten().map(|i| &i.act);
+            assert!(matches!(acts.next(), Some(Act::None)));
+            assert!(matches!(acts.next(), Some(Act::Document(app, file)) if app == id && file == r"C:\A B\one.txt"));
+            assert!(matches!(acts.next(), Some(Act::Document(_, file)) if file == r"C:\two.txt"));
+            assert!(matches!(acts.next(), Some(Act::Jump(..))));
+        }
+    }
     #[test]
     fn the_typeface_in_use_comes_first_and_only_once() {
         let mut st = crate::ui::tests::state();

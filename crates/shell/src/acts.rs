@@ -175,6 +175,7 @@ impl App {
                     util::run(&exe, &args, false);
                 });
             }
+            Act::Document(id, path) => self.open_files(id, vec![path]),
             Act::NewWindow(id) => self.launch(id, false),
             Act::Pin(id) => {
                 let mut v = self.st.pins().to_vec();

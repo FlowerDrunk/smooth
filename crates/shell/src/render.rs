@@ -433,6 +433,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Weather
         }
         "menu" => What::Menu(Menu::App("Notes".into())),
+        "menu-recent" => {
+            st.jumps.clear();
+            st.documents = smooth_core::jumps::documents([r"C:\Work\Garden.slnx", r"C:\One\Notes.sln", r"C:\Two\Notes.sln"].map(String::from));
+            What::Menu(Menu::App("Notes".into()))
+        }
         "menu-engine" => What::Menu(Menu::Engine),
         "search-settings" => {
             (st.cfg.search.engine, st.cfg.search.apps_as) = (Engine::Own, AppsAs::List);

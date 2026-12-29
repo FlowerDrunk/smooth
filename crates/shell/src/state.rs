@@ -243,6 +243,8 @@ pub enum Act {
     Admin(String),
     /// Something the app itself offers in its menu: a program and what it is given.
     Jump(String, String),
+    /// A recent file, to be opened by the app whose menu it came from.
+    Document(String, String),
     NewWindow(String),
     Pin(String),
     Unpin(String),
@@ -618,6 +620,8 @@ pub struct State {
     pub tasks: Vec<Task>,
     /// What the app whose menu is open offers in it.
     pub jumps: Vec<Group>,
+    /// The files Windows remembers for that app.
+    pub documents: Vec<(String, String)>,
     pub order: Vec<String>,
     pub taskbar_pins: Vec<String>,
     /// The same pins as Windows keeps them.
@@ -832,6 +836,7 @@ impl State {
             agents: None,
             tasks: vec![],
             jumps: vec![],
+            documents: vec![],
             order: vec![],
             taskbar_pins: vec![],
             shortcuts: vec![],
@@ -1073,6 +1078,10 @@ impl State {
     }
     pub fn app(&self, id: &str) -> Option<&os::apps::App> {
         self.apps.iter().find(|a| a.id == id)
+    }
+    /// The program's own lists take precedence over the files Windows remembers for it.
+    pub fn wants_documents(&self, id: &str) -> bool {
+        self.cfg.bar.jumps && self.cfg.search.recent && !self.jumps.iter().any(Group::has_files) && os::apps::opens_files(id) && self.app(id).is_some()
     }
     /// The profile of a browser that a button stands for, if it is one without a shortcut on the taskbar.
     pub fn profile(&self, id: &str) -> Option<&Profile> {
